@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import type { User } from 'firebase/auth';
+import type { AuthUser } from '../lib/auth';
 import { useHandTracker } from '../lib/useHandTracker';
 import {
   handShape,
@@ -23,8 +23,10 @@ const COOLDOWN_MS = 2200;
 const STORE_KEY = 'signbridge-custom-v1';
 
 type Props = {
-  user: User;
+  user: AuthUser;
   role: 'signer' | 'speaker';
+  roomCode: string;
+  onLeave: () => void;
   onLogout: () => void;
 };
 
@@ -58,7 +60,7 @@ function saveCustom(signs: CustomSign[]) {
   } catch {}
 }
 
-export default function LiveStudio({ user, role, onLogout }: Props) {
+export default function LiveStudio({ user, role, roomCode, onLeave, onLogout }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
   const { status: trackerStatus, error: trackerError, init, detect } = useHandTracker();
@@ -72,10 +74,6 @@ export default function LiveStudio({ user, role, onLogout }: Props) {
   const [handCount, setHandCount] = useState(0);
   const [holdPct, setHoldPct] = useState(0);
   const [customSigns, setCustomSigns] = useState<CustomSign[]>(() => loadCustom());
-  const [roomCode] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return (params.get('room') || '').toUpperCase() || `SB-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-  });
   const [wsStatus, setWsStatus] = useState<'off' | 'connecting' | 'live'>('off');
   const [messages, setMessages] = useState<{ id: string; text: string; kind: string; senderName: string }[]>([]);
   const [micListening, setMicListening] = useState(false);
@@ -305,8 +303,6 @@ export default function LiveStudio({ user, role, onLogout }: Props) {
           type: 'room:join',
           roomCode,
           clientId: clientIdRef.current,
-          uid: user.uid,
-          displayName: user.displayName || 'User',
           role,
         })
       );
@@ -315,7 +311,8 @@ export default function LiveStudio({ user, role, onLogout }: Props) {
     ws.onmessage = (ev) => {
       try {
         const data = JSON.parse(ev.data);
-        if (data.type === 'room:state') setMessages(data.messages || []);
+        if (data.type === 'auth:required') onLogout();
+        else if (data.type === 'room:state') setMessages(data.messages || []);
         else if (data.type === 'message:added') setMessages((m) => [...m.slice(-60), data.message]);
         else if (data.type === 'speech:interim') setHeard(data.text || '');
       } catch {}
@@ -404,6 +401,12 @@ export default function LiveStudio({ user, role, onLogout }: Props) {
     <div className="min-h-screen pb-24">
       <header className="sticky top-0 z-30 bg-white/80 backdrop-blur border-b border-slate-200/80 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3">
+          <button
+            className="text-sm font-bold text-slate-600 bg-white border border-slate-200 rounded-full px-3 py-2 hover:bg-slate-50"
+            onClick={onLeave}
+          >
+            ← Back
+          </button>
           <BrandLogo size={40} />
           <div>
             <div className="font-extrabold text-lg leading-tight">SignBridge</div>
@@ -425,6 +428,9 @@ export default function LiveStudio({ user, role, onLogout }: Props) {
             <span className="pulse" />
             {roomCode} · {wsStatus}
           </span>
+          <button className="text-sm font-bold text-violet-700 bg-violet-50 rounded-full px-3 py-2" onClick={copyInvite}>
+            🔗 Invite
+          </button>
           <button className="text-sm font-semibold text-slate-500 hover:text-slate-800 px-2" onClick={onLogout}>
             Sign out
           </button>
